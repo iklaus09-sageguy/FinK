@@ -1,0 +1,11 @@
+{
+  "name": "fink",
+  "version": "1.0.0",
+  "private": true,
+  "description": "FinK - finanças e metas do casal",
+  "dependencies": {
+    "@capacitor/android": "6.2.4",
+    "@capacitor/cli": "6.2.4",
+    "@capacitor/core": "6.2.4"
+  }
+}

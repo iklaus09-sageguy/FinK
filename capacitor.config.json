@@ -1,0 +1,9 @@
+{
+  "appId": "app.fink.casal",
+  "appName": "FinK",
+  "webDir": "www",
+  "backgroundColor": "#f3f7f5",
+  "android": {
+    "allowMixedContent": false
+  }
+}
