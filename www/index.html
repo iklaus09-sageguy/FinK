@@ -220,6 +220,7 @@ const uid=()=>Date.now().toString(36)+Math.random().toString(36).slice(2,7);
 const COLORS=['var(--c0)','var(--c1)','var(--c2)','var(--c3)','var(--c4)','var(--c5)'];
 const CAT_OUT=['Mercado','Moradia','Contas','Transporte','Saúde','Lazer','Educação','Investimento','Outros'];
 const CAT_IN=['Salário','Renda extra','Outros'];
+const SAVE_ERR='Não salvou. Confira a internet e tente de novo.';
 
 /* ---------- estado ---------- */
 const S={accounts:[],tx:[],bills:[],goals:[],incomes:[],cfg:{a:'Klaus',b:'Esposa',invest:0},month:curMonth(),
@@ -260,7 +261,7 @@ function render(){
   fab.innerHTML=plus+(S.tab==='contas'?'Nova conta':S.tab==='metas'?'Nova meta':'Lançar');
   fab.dataset.act=S.tab==='contas'?'new-bill':S.tab==='metas'?'new-goal':'new-tx';
   fab.hidden=S.tab==='fixos';
-  if(!S.db){ v.innerHTML='<div class="card empty"><p>Para usar o FinK, abra esta página com a sua conta Claude.</p></div>'; return; }
+  if(!S.db){ v.innerHTML='<div class="card empty"><p>Abrindo o FinK…</p></div>'; return; }
   const all=S.ready.accounts&&S.ready.tx&&S.ready.bills&&S.ready.goals;
   if(!all){ v.innerHTML='<div class="card empty"><p>Carregando os dados de vocês…</p></div>'; return; }
   v.innerHTML = S.tab==='inicio'?home():S.tab==='lancamentos'?txView():S.tab==='contas'?billsView():S.tab==='fixos'?fixosView():goalsView();
@@ -349,7 +350,7 @@ function txView(){
   for(const t of mt){
     if(t.date!==day){ if(day!==null) h+='</div>'; day=t.date; h+=`<div class="daylabel">${esc(fmtDay(day))}</div><div class="card list">`; }
     const w=whoName(t.who);
-    h+=`<button class="item" data-act="edit-tx" data-id="${esc(t.id)}"><div class="grow"><div class="t">${esc(t.desc||t.category)}</div><div class="s">${esc(accName(t.accountId))} · ${esc(t.category||'')}${w?' · '+esc(w):''}</div></div><div class="amt num ${t.type}">${t.type==='in'?'+':'−'} ${brl(t.amount)}</div></button>`;
+    h+=`<button class="item" data-act="edit-tx" data-id="${esc(t.id)}"><div class="grow"><div class="t">${esc(t.desc||t.category)}</div><div class="s">${esc(accName(t.accountId))} · ${esc(t.category||'')}${w?' · '+esc(w):''}${t.src==='duet'?' · via Duet':''}</div></div><div class="amt num ${t.type}">${t.type==='in'?'+':'−'} ${brl(t.amount)}</div></button>`;
   }
   return h+'</div>';
 }
@@ -416,7 +417,7 @@ function confirmDelete(btn,fn){
 }
 async function safe(fn,okMsg){
   try{ await fn(); if(okMsg) toast(okMsg); closeModal(); }
-  catch(e){ toast('Não foi possível salvar. Confira se você tem permissão de edição.'); }
+  catch(e){ toast(SAVE_ERR); }
 }
 
 /* lançamento */
@@ -555,7 +556,7 @@ async function payBill(id){
   const acc=S.accounts.find(a=>a.id===b.accountId);
   if(acc&&isLocked(b)){
     try{ const u=await doPay(b,b.amount,acc.id,today()); toastUndo('Paga: '+b.name+'.',()=>undoPay(u)); }
-    catch(e){ toast('Não foi possível salvar. Confira se você tem permissão de edição.'); }
+    catch(e){ toast(SAVE_ERR); }
   } else payModal(id);
 }
 function payModal(id){
@@ -605,7 +606,7 @@ async function receiveIncome(id){
   const acc=S.accounts.find(a=>a.id===i.accountId);
   if(acc&&i.locked!==false){
     try{ const u=await doReceive(i,i.amount,acc.id,today()); toastUndo('Recebido: '+i.name+'.',()=>undoReceive(u)); }
-    catch(e){ toast('Não foi possível salvar. Confira se você tem permissão de edição.'); }
+    catch(e){ toast(SAVE_ERR); }
     return;
   }
   openModal(`<h2>Receber ${esc(i.name)}</h2><form id="f" autocomplete="off">
@@ -684,7 +685,7 @@ document.addEventListener('click',e=>{
   const id=el.dataset.id;
   switch(el.dataset.act){
     case 'x': closeModal(); break;
-    case 'logout': try{localStorage.removeItem('fink.code');}catch(_){} location.reload(); break;
+    case 'logout': try{localStorage.removeItem('fink.code');localStorage.removeItem('fink.cache');}catch(_){} location.reload(); break;
     case 'quick-pay': go('contas'); break;
     case 'quick-out': txModal(null,{type:'out'}); break;
     case 'quick-in': txModal(null,{type:'in'}); break;
@@ -732,25 +733,40 @@ function makeDb(code,onBadCode){
   const docSnap=(n,id)=>({exists:!!cache[n][id],id,data:()=>cache[n][id]});
   function notify(){ subs.forEach(s=>{ try{ s.cb(s.id===undefined?colSnap(s.name):docSnap(s.name,s.id)); }catch(e){ console.error(e); } }); }
   function failAll(e){ subs.forEach(s=>{ try{ s.err&&s.err(e); }catch(_){} }); }
+  /* números sempre como número (protege contra lançamentos feitos por fora, ex.: Duet) */
+  const NUMS=['amount','opening','target','saved','total','paid','dueDay','day','invest','createdAt'];
+  function clean(d){
+    d=Object.assign({},d||{});
+    NUMS.forEach(k=>{ if(d[k]!=null&&d[k]!==''&&typeof d[k]!=='number'){ const n=Number(String(d[k]).replace(',','.')); d[k]=isFinite(n)?n:0; } });
+    if(typeof d.amount==='number') d.amount=Math.round(Math.abs(d.amount));
+    if(typeof d.date==='string') d.date=d.date.slice(0,10);
+    return d;
+  }
+  function fill(list){ COLS.forEach(c=>cache[c]={}); (list||[]).forEach(x=>{ if(cache[x.c]) cache[x.c][x.id]=clean(x.d); }); }
+  /* cópia local: abre mesmo sem internet */
+  const KEY='fink.cache';
+  try{ const c=JSON.parse(localStorage.getItem(KEY)||'null'); if(c&&c.code===code&&Array.isArray(c.list)){ fill(c.list); loaded=true; } }catch(_){}
   async function refresh(){
     if(busy||pending>0) return; busy=true;
     try{
       const list=await rpc('fink_list',{p_code:code});
       if(pending===0){
-        COLS.forEach(c=>cache[c]={});
-        (list||[]).forEach(x=>{ if(cache[x.c]) cache[x.c][x.id]=x.d; });
+        fill(list);
+        try{ localStorage.setItem(KEY,JSON.stringify({code,list:list||[]})); }catch(_){}
         loaded=true; notify();
       }
+      api.onStatus&&api.onStatus(false);
     }catch(e){
-      if(e.body&&e.body.code==='28000'){ onBadCode&&onBadCode(); }
+      if(e.body&&e.body.code==='28000'){ try{localStorage.removeItem(KEY);}catch(_){} onBadCode&&onBadCode(); }
       else if(!loaded) failAll(e);
+      else api.onStatus&&api.onStatus(true);
     }
     busy=false;
   }
   async function write(name,id,data,del){
     const had=cache[name][id];
     pending++;
-    if(del) delete cache[name][id]; else cache[name][id]=data;
+    if(del) delete cache[name][id]; else cache[name][id]=clean(data);
     notify();
     try{
       if(del) await rpc('fink_del',{p_code:code,p_collection:name,p_id:id});
@@ -806,6 +822,7 @@ function startDb(code){
   },()=>{ $('#notice').innerHTML='<div class="notice">Não consegui carregar. Confira a internet e abra o app de novo.</div>'; });
   ['accounts','tx','bills','goals','incomes'].forEach(n=>watch(n,n));
   S.db.doc('config/main').onSnapshot(snap=>{ if(snap.exists) S.cfg=Object.assign({a:'Klaus',b:'Esposa',invest:0},snap.data()); render(); },()=>{});
+  S.db.onStatus=off=>{ $('#notice').innerHTML=off?'<div class="notice">Sem internet. Mostrando a última cópia salva. Lançamentos novos só salvam com internet.</div>':''; };
   S.db.start();
   render();
 }
